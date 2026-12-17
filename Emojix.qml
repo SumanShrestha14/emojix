@@ -24,16 +24,17 @@ Item {
 
   property bool opened: false
   property string filterText: ""
-  property string activeCategory: "all"
+  property string activeCategory: "recent"
   property int selectedIndex: 0
   property bool cursorActive: true
   property var filteredEmojis: []
+  property var selectedQueue: []
   property bool engineReady: false
   property string engineError: ""
 
   readonly property var categories: [
-    { id: "all", icon: "✦", labelKey: "category.all" },
     { id: "recent", icon: "🕒", labelKey: "category.recent" },
+    { id: "all", icon: "✦", labelKey: "category.all" },
     { id: "smileys", icon: "😀", labelKey: "category.smileys" },
     { id: "people", icon: "👋", labelKey: "category.people" },
     { id: "animals", icon: "🐻", labelKey: "category.animals" },
@@ -58,9 +59,11 @@ Item {
   property int contentMargin: Style.spacing.panelPadding
   property int headerHeight: Math.max(Style.space(34), Style.font.title + Style.spacing.controlPaddingY * 2)
   property int categoryBarHeight: Style.space(34)
-  property int footerHeight: Style.space(26)
+  property int sectionBarHeight: Style.space(22)
+  property int queueBarHeight: Style.space(38)
+  property int footerHeight: Style.space(22)
   property int contentSpacing: Style.spacing.sm
-  property int cardWidth: Math.min(Style.space(440), panel.width - Style.gapsOut * 2)
+  property int cardWidth: Math.min(Style.space(450), panel.width - Style.gapsOut * 2)
   property int cardHeight: Math.min(Style.space(540), panel.height - Style.gapsOut * 2)
 
   property int cellWidth: Math.max(Style.space(44), Style.font.display + Style.spacing.md)
@@ -76,6 +79,8 @@ Item {
   function open(payloadJson) {
     root.opened = true
     root.filterText = ""
+    root.activeCategory = "recent"
+    root.selectedQueue = []
     root.selectedIndex = 0
     root.cursorActive = true
     if (!engineProcess.running && !ensureProcess.running) {
@@ -97,7 +102,7 @@ Item {
   }
 
   function toggle() {
-    if (root.opened) root.dismiss()
+    if (root.opened) root.commitAndClose()
     else root.open("{}")
   }
 
@@ -107,7 +112,7 @@ Item {
       op: "query",
       q: root.filterText,
       cat: root.activeCategory,
-      limit: 400
+      limit: root.activeCategory === "recent" && root.filterText === "" ? 12 : 400
     })
     engineProcess.write(payload + "\n")
   }
@@ -214,21 +219,47 @@ Item {
     resultGrid.positionViewAtIndex(selectedIndex, GridView.Contain)
   }
 
-  function activateIndex(index, copyOnly) {
+  function countInQueue(emoji) {
+    var n = 0
+    for (var i = 0; i < root.selectedQueue.length; i++) {
+      if (root.selectedQueue[i] === emoji) n++
+    }
+    return n
+  }
+
+  function enqueueIndex(index) {
     if (index < 0 || index >= root.filteredEmojis.length) return
     var item = root.filteredEmojis[index]
     if (!item || !item.e) return
-    root.applySelected(item.e, copyOnly)
+    var next = root.selectedQueue.slice()
+    next.push(item.e)
+    root.selectedQueue = next
+    root.recordUsage(item.e)
+    Qt.callLater(function() {
+      if (queueFlickable.contentWidth > queueFlickable.width) {
+        queueFlickable.contentX = queueFlickable.contentWidth - queueFlickable.width
+      }
+    })
   }
 
-  function applySelected(emoji, copyOnly) {
-    if (!emoji) return
-    root.recordUsage(emoji)
+  function removeQueueAt(idx) {
+    if (idx < 0 || idx >= root.selectedQueue.length) return
+    var next = root.selectedQueue.slice()
+    next.splice(idx, 1)
+    root.selectedQueue = next
+  }
+
+  function clearQueue() {
+    root.selectedQueue = []
+  }
+
+  // ESC is the sole normal action that closes the picker and inserts queued emojis.
+  function commitAndClose() {
+    var payload = root.selectedQueue.join("")
+    root.selectedQueue = []
     root.dismiss()
-    if (copyOnly) {
-      Quickshell.execDetached([root.insertScript, "--copy-only", emoji])
-    } else {
-      Quickshell.execDetached([root.insertScript, emoji])
+    if (payload.length > 0) {
+      Quickshell.execDetached([root.insertScript, payload])
     }
   }
 
@@ -283,9 +314,10 @@ Item {
       color: root.scrim
     }
 
+    // Clicking outside the picker must NOT close it (ESC only).
     MouseArea {
       anchors.fill: parent
-      onClicked: root.dismiss()
+      onClicked: {}
     }
 
     BorderSurface {
@@ -308,14 +340,16 @@ Item {
         Keys.priority: Keys.BeforeItem
         Keys.onPressed: function(event) {
           if (event.key === Qt.Key_Escape) {
-            if (root.filterText) root.setFilter("")
-            else root.dismiss()
+            root.commitAndClose()
             event.accepted = true
           } else if (event.key === Qt.Key_Tab) {
             root.cycleCategory(1)
             event.accepted = true
           } else if (event.key === Qt.Key_Backtab) {
             root.cycleCategory(-1)
+            event.accepted = true
+          } else if ((event.modifiers & Qt.ControlModifier) !== 0 && event.key === Qt.Key_U) {
+            root.setFilter("")
             event.accepted = true
           } else if (Util.editsFilter(event, root.filterText)) {
             root.setFilter(Util.editedFilter(event, root.filterText))
@@ -353,8 +387,7 @@ Item {
             }
             event.accepted = true
           } else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
-            var copyOnly = (event.modifiers & Qt.ControlModifier) !== 0
-            if (root.cursorActive) root.activateIndex(root.selectedIndex, copyOnly)
+            if (root.cursorActive) root.enqueueIndex(root.selectedIndex)
             else if (root.filteredEmojis.length > 0) root.cursorActive = true
             event.accepted = true
           } else if (event.text && event.text.length === 1 && event.text.charCodeAt(0) >= 32 && event.text.charCodeAt(0) !== 127) {
@@ -372,17 +405,16 @@ Item {
         anchors.leftMargin: card.contentLeftInset
         spacing: root.contentSpacing
 
-        // Search input header
-        Rectangle {
+        // Search input header with clear button
+        Item {
           width: parent.width
           height: root.headerHeight
-          radius: root.cornerRadius
-          color: "transparent"
 
           Text {
             textFormat: Text.PlainText
             anchors.left: parent.left
-            anchors.right: parent.right
+            anchors.right: clearSearchBtn.visible ? clearSearchBtn.left : parent.right
+            anchors.rightMargin: Style.space(6)
             anchors.verticalCenter: parent.verticalCenter
             text: root.filterText || strings.t("search.placeholder")
             color: root.foreground
@@ -390,6 +422,35 @@ Item {
             font.family: root.fontFamily
             font.pixelSize: Style.font.heading
             elide: Text.ElideRight
+          }
+
+          Rectangle {
+            id: clearSearchBtn
+            visible: root.filterText !== ""
+            anchors.right: parent.right
+            anchors.verticalCenter: parent.verticalCenter
+            width: Style.space(26)
+            height: Style.space(26)
+            radius: root.cornerRadius
+            color: clearSearchArea.containsMouse ? root.selectedBackground : "transparent"
+
+            Text {
+              textFormat: Text.PlainText
+              anchors.centerIn: parent
+              text: "✕"
+              color: clearSearchArea.containsMouse ? root.selectedText : root.foreground
+              opacity: 0.75
+              font.family: root.fontFamily
+              font.pixelSize: Style.font.body
+            }
+
+            MouseArea {
+              id: clearSearchArea
+              anchors.fill: parent
+              hoverEnabled: true
+              cursorShape: Qt.PointingHandCursor
+              onClicked: root.setFilter("")
+            }
           }
         }
 
@@ -430,10 +491,56 @@ Item {
           }
         }
 
+        // Section label bar (Recent vs Browse All)
+        Item {
+          width: parent.width
+          height: root.sectionBarHeight
+
+          Text {
+            textFormat: Text.PlainText
+            anchors.left: parent.left
+            anchors.verticalCenter: parent.verticalCenter
+            text: {
+              if (root.filterText !== "") return strings.t("category.all")
+              for (var i = 0; i < root.categories.length; i++) {
+                if (root.categories[i].id === root.activeCategory) {
+                  return strings.t(root.categories[i].labelKey)
+                }
+              }
+              return strings.t("section.recent")
+            }
+            color: root.foreground
+            opacity: 0.72
+            font.family: root.fontFamily
+            font.pixelSize: Style.font.caption
+            font.bold: true
+          }
+
+          Text {
+            textFormat: Text.PlainText
+            visible: root.activeCategory === "recent" && root.filterText === ""
+            anchors.right: parent.right
+            anchors.verticalCenter: parent.verticalCenter
+            text: strings.t("section.browseAll")
+            color: root.foreground
+            opacity: browseAllArea.containsMouse ? 1.0 : 0.65
+            font.family: root.fontFamily
+            font.pixelSize: Style.font.caption
+
+            MouseArea {
+              id: browseAllArea
+              anchors.fill: parent
+              hoverEnabled: true
+              cursorShape: Qt.PointingHandCursor
+              onClicked: root.setCategory("all")
+            }
+          }
+        }
+
         // Emoji grid area
         Item {
           width: parent.width
-          height: parent.height - root.headerHeight - root.categoryBarHeight - root.footerHeight - root.contentSpacing * 3
+          height: parent.height - root.headerHeight - root.categoryBarHeight - root.sectionBarHeight - root.queueBarHeight - root.footerHeight - root.contentSpacing * 5
 
           GridView {
             id: resultGrid
@@ -463,11 +570,14 @@ Item {
               required property var modelData
 
               readonly property bool hasCursor: root.cursorActive && index === root.selectedIndex
+              readonly property int queuedCount: root.countInQueue(modelData.e)
 
               width: root.cellWidth
               height: root.cellHeight
               radius: root.cornerRadius
               color: hasCursor ? root.selectedBackground : "transparent"
+              border.width: queuedCount > 0 && !hasCursor ? 1 : 0
+              border.color: root.selectedBackground
 
               Text {
                 textFormat: Text.PlainText
@@ -477,6 +587,29 @@ Item {
                 anchors.centerIn: parent
                 horizontalAlignment: Text.AlignHCenter
                 verticalAlignment: Text.AlignVCenter
+              }
+
+              // Subtle selection indicator badge when queued
+              Rectangle {
+                visible: queuedCount > 0
+                anchors.top: parent.top
+                anchors.right: parent.right
+                anchors.margins: Style.space(2)
+                width: Math.max(Style.space(14), badgeText.implicitWidth + Style.space(4))
+                height: Style.space(14)
+                radius: Style.space(7)
+                color: hasCursor ? root.selectedText : root.selectedBackground
+
+                Text {
+                  id: badgeText
+                  textFormat: Text.PlainText
+                  anchors.centerIn: parent
+                  text: queuedCount > 1 ? String(queuedCount) : "✓"
+                  color: hasCursor ? root.selectedBackground : root.selectedText
+                  font.family: root.fontFamily
+                  font.pixelSize: Math.max(9, Style.font.caption - 2)
+                  font.bold: true
+                }
               }
 
               MouseArea {
@@ -489,17 +622,16 @@ Item {
                   root.cursorActive = true
                   root.selectedIndex = index
                 }
-                onClicked: function(mouse) {
+                onClicked: {
                   root.cursorActive = true
                   root.selectedIndex = index
-                  var copyOnly = (mouse.modifiers & Qt.ControlModifier) !== 0
-                  root.activateIndex(index, copyOnly)
+                  root.enqueueIndex(index)
                 }
               }
             }
           }
 
-          // Empty / error / loading state
+          // Empty / error state
           Column {
             anchors.centerIn: parent
             width: parent.width - 2 * root.contentMargin
@@ -531,7 +663,131 @@ Item {
           }
         }
 
-        // Footer: selected emoji name/keywords + action hint
+        // Selection preview / queue bar
+        Rectangle {
+          width: parent.width
+          height: root.queueBarHeight
+          radius: root.cornerRadius
+          color: "transparent"
+          border.width: 1
+          border.color: root.border
+
+          Text {
+            textFormat: Text.PlainText
+            visible: root.selectedQueue.length === 0
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.leftMargin: Style.space(8)
+            anchors.rightMargin: Style.space(8)
+            anchors.verticalCenter: parent.verticalCenter
+            text: strings.t("queue.empty")
+            color: root.foreground
+            opacity: 0.52
+            font.family: root.fontFamily
+            font.pixelSize: Style.font.caption
+            elide: Text.ElideRight
+          }
+
+          Flickable {
+            id: queueFlickable
+            visible: root.selectedQueue.length > 0
+            anchors.left: parent.left
+            anchors.right: clearQueueBtn.left
+            anchors.top: parent.top
+            anchors.bottom: parent.bottom
+            anchors.leftMargin: Style.space(6)
+            anchors.rightMargin: Style.space(6)
+            contentWidth: queueRow.implicitWidth
+            contentHeight: height
+            clip: true
+            boundsBehavior: Flickable.StopAtBounds
+
+            Row {
+              id: queueRow
+              height: parent.height
+              spacing: Style.space(4)
+
+              Repeater {
+                model: root.selectedQueue
+                delegate: Rectangle {
+                  required property int index
+                  required property string modelData
+
+                  anchors.verticalCenter: parent.verticalCenter
+                  width: chipRow.implicitWidth + Style.space(8)
+                  height: root.queueBarHeight - Style.space(8)
+                  radius: root.cornerRadius
+                  color: chipArea.containsMouse ? root.selectedBackground : "transparent"
+
+                  Row {
+                    id: chipRow
+                    anchors.centerIn: parent
+                    spacing: Style.space(2)
+
+                    Text {
+                      textFormat: Text.PlainText
+                      anchors.verticalCenter: parent.verticalCenter
+                      text: modelData
+                      font.family: root.fontFamily
+                      font.pixelSize: Style.font.subtitle
+                    }
+
+                    Text {
+                      textFormat: Text.PlainText
+                      visible: chipArea.containsMouse
+                      anchors.verticalCenter: parent.verticalCenter
+                      text: "×"
+                      color: root.selectedText
+                      font.family: root.fontFamily
+                      font.pixelSize: Style.font.caption
+                    }
+                  }
+
+                  MouseArea {
+                    id: chipArea
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: root.removeQueueAt(index)
+                  }
+                }
+              }
+            }
+          }
+
+          Rectangle {
+            id: clearQueueBtn
+            visible: root.selectedQueue.length > 0
+            anchors.right: parent.right
+            anchors.rightMargin: Style.space(6)
+            anchors.verticalCenter: parent.verticalCenter
+            width: clearQueueText.implicitWidth + Style.space(12)
+            height: root.queueBarHeight - Style.space(10)
+            radius: root.cornerRadius
+            color: clearQueueArea.containsMouse ? root.selectedBackground : "transparent"
+
+            Text {
+              id: clearQueueText
+              textFormat: Text.PlainText
+              anchors.centerIn: parent
+              text: strings.t("queue.clear")
+              color: clearQueueArea.containsMouse ? root.selectedText : root.foreground
+              opacity: 0.8
+              font.family: root.fontFamily
+              font.pixelSize: Style.font.caption
+            }
+
+            MouseArea {
+              id: clearQueueArea
+              anchors.fill: parent
+              hoverEnabled: true
+              cursorShape: Qt.PointingHandCursor
+              onClicked: root.clearQueue()
+            }
+          }
+        }
+
+        // Footer: selected emoji keywords + shortcut hint
         Item {
           width: parent.width
           height: root.footerHeight
@@ -549,7 +805,7 @@ Item {
             text: {
               if (root.cursorActive && root.selectedIndex >= 0 && root.selectedIndex < root.filteredEmojis.length) {
                 var item = root.filteredEmojis[root.selectedIndex]
-                return item.e + "  " + item.k
+                return item.k ? (item.e + "  " + item.k) : item.e
               }
               return strings.t("hint.actions")
             }

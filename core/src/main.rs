@@ -74,7 +74,7 @@ fn format_query_response(results: &[search::SearchResult]) -> String {
             out.push(',');
         }
         out.push_str("{\"e\":\"");
-        out.push_str(&json_escape(item.emoji));
+        out.push_str(&json_escape(&item.emoji));
         out.push_str("\",\"k\":\"");
         out.push_str(&json_escape(item.keywords));
         out.push_str("\",\"c\":\"");

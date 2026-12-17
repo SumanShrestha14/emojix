@@ -1,10 +1,11 @@
+use std::borrow::Cow;
 use std::collections::HashMap;
 
 use crate::data::{Category, EmojiEntry, EMOJIS};
 use crate::history::HistoryEntry;
 
 pub struct SearchResult {
-    pub emoji: &'static str,
+    pub emoji: Cow<'static, str>,
     pub keywords: &'static str,
     pub category: &'static str,
 }
@@ -91,24 +92,32 @@ pub fn search(
         })
         .collect();
 
-    // Special handling for "recent" category when query is empty
+    // Special handling for "recent" category when query is empty:
+    // return up to 12 most recent distinct emojis in exact MRU order.
     if category == "recent" && tokens.is_empty() {
         let mut out = Vec::with_capacity(history.len().min(max));
         for h in history {
             if let Some(entry) = EMOJIS.iter().find(|e| e.emoji == h.emoji) {
                 out.push(SearchResult {
-                    emoji: entry.emoji,
+                    emoji: Cow::Borrowed(entry.emoji),
                     keywords: entry.keywords,
                     category: entry.category.as_str(),
                 });
-                if out.len() >= max {
-                    break;
-                }
+            } else {
+                out.push(SearchResult {
+                    emoji: Cow::Owned(h.emoji.clone()),
+                    keywords: "",
+                    category: "recent",
+                });
+            }
+            if out.len() >= max {
+                break;
             }
         }
         return out;
     }
 
+    // When searching from "recent" or "all", search across the full emoji library.
     let target_cat = if category == "all" || category == "recent" || category.is_empty() {
         None
     } else {
@@ -122,10 +131,6 @@ pub fn search(
             if entry.category != cat {
                 continue;
             }
-        }
-
-        if category == "recent" && !usage_map.contains_key(entry.emoji) {
-            continue;
         }
 
         let bonus = usage_map.get(entry.emoji).copied().unwrap_or(0);
@@ -143,7 +148,7 @@ pub fn search(
         .into_iter()
         .take(max)
         .map(|(_, _, entry)| SearchResult {
-            emoji: entry.emoji,
+            emoji: Cow::Borrowed(entry.emoji),
             keywords: entry.keywords,
             category: entry.category.as_str(),
         })
@@ -193,5 +198,17 @@ mod tests {
         let results = search("smiling heart", "all", 20, &[]);
         assert!(!results.is_empty());
         assert!(results.iter().any(|r| r.emoji == "🥰"));
+    }
+
+    #[test]
+    fn searching_from_recent_searches_full_library() {
+        let hist = vec![HistoryEntry {
+            emoji: "😀".to_string(),
+            count: 1,
+            last_used: 100,
+        }];
+        let results = search("rocket", "recent", 20, &hist);
+        assert!(!results.is_empty());
+        assert_eq!(results[0].emoji, "🚀");
     }
 }

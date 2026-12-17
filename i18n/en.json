@@ -1,10 +1,11 @@
 {
-  "search.placeholder": "Search emojis…",
+  "search.placeholder": "Search all emojis…",
+  "search.clear": "Clear",
   "search.noMatches": "No emojis matching \"%1\"",
   "status.loading": "Starting Emojix engine…",
   "status.buildError": "Could not start emojix-core. Run bin/emojix-ensure-bin or check cargo.",
-  "category.all": "All",
   "category.recent": "Recent",
+  "category.all": "All Emojis",
   "category.smileys": "Smileys",
   "category.people": "People",
   "category.animals": "Animals",
@@ -14,5 +15,9 @@
   "category.objects": "Objects",
   "category.symbols": "Symbols",
   "category.flags": "Flags",
-  "hint.actions": "Enter: insert · Ctrl+Enter: copy · Tab: category · Esc: close"
+  "section.recent": "Recently Used",
+  "section.browseAll": "Browse All →",
+  "queue.empty": "Enter or click to queue emojis · Esc to insert & close",
+  "queue.clear": "Clear",
+  "hint.actions": "Enter: select · Esc: insert & close · Tab: category"
 }
