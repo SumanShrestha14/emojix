@@ -1,0 +1,26 @@
+#!/bin/bash
+set -euo pipefail
+
+COPY_ONLY=0
+if [[ "${1:-}" == "--copy-only" ]]; then
+  COPY_ONLY=1
+  shift
+fi
+
+EMOJI="${1:-}"
+[[ -n "$EMOJI" ]] || exit 0
+
+if (( COPY_ONLY )); then
+  printf '%s' "$EMOJI" | wl-copy --type text/plain
+  exit 0
+fi
+
+copy_pid=""
+printf '%s' "$EMOJI" | wl-copy --type text/plain --sensitive --foreground &
+copy_pid=$!
+
+sleep 0.15
+wtype -M shift -k Insert -m shift 2>/dev/null || true
+sleep 0.2
+
+kill "$copy_pid" 2>/dev/null || true

@@ -1,0 +1,14 @@
+{
+  "schemaVersion": 1,
+  "id": "suman.emojix",
+  "name": "Emojix",
+  "version": "0.1.0",
+  "author": "suman",
+  "description": "Fast, keyboard-first emoji picker for Omarchy powered by Rust",
+  "kinds": [
+    "overlay"
+  ],
+  "entryPoints": {
+    "overlay": "Emojix.qml"
+  }
+}

@@ -1,0 +1,51 @@
+#!/bin/bash
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+PLUGIN_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
+BIN_PATH="$PLUGIN_DIR/bin/emojix-core"
+
+if [[ -x "$BIN_PATH" ]]; then
+  exit 0
+fi
+
+ARCH="$(uname -m)"
+case "$ARCH" in
+  x86_64)  TARGET="x86_64-unknown-linux-gnu" ;;
+  aarch64) TARGET="aarch64-unknown-linux-gnu" ;;
+  *)       TARGET="" ;;
+esac
+
+REPO="${EMOJIX_GITHUB_REPO:-suman/emojix}"
+RELEASE_URL="https://github.com/${REPO}/releases/latest/download/emojix-core-${TARGET}"
+
+# 1. Try prebuilt GitHub Release binary first
+if [[ -n "$TARGET" ]] && command -v curl >/dev/null 2>&1; then
+  TMP_BIN="${BIN_PATH}.tmp.$$"
+  if curl -fsSL --connect-timeout 5 --max-time 30 "$RELEASE_URL" -o "$TMP_BIN" 2>/dev/null; then
+    chmod +x "$TMP_BIN"
+    if "$TMP_BIN" ping >/dev/null 2>&1 || "$TMP_BIN" query --limit 1 fire >/dev/null 2>&1; then
+      mv "$TMP_BIN" "$BIN_PATH"
+      exit 0
+    fi
+  fi
+  rm -f "$TMP_BIN"
+fi
+
+# 2. Fallback: build locally with cargo
+CARGO_BIN=""
+if command -v cargo >/dev/null 2>&1; then
+  CARGO_BIN="$(command -v cargo)"
+elif [[ -x "$HOME/.cargo/bin/cargo" ]]; then
+  CARGO_BIN="$HOME/.cargo/bin/cargo"
+fi
+
+if [[ -n "$CARGO_BIN" && -f "$PLUGIN_DIR/core/Cargo.toml" ]]; then
+  "$CARGO_BIN" build --release --manifest-path "$PLUGIN_DIR/core/Cargo.toml"
+  cp "$PLUGIN_DIR/core/target/release/emojix-core" "$BIN_PATH"
+  chmod +x "$BIN_PATH"
+  exit 0
+fi
+
+echo "emojix-ensure-bin: could not download prebuilt binary or find cargo to build locally" >&2
+exit 1

@@ -1,0 +1,18 @@
+{
+  "search.placeholder": "Search emojis…",
+  "search.noMatches": "No emojis matching \"%1\"",
+  "status.loading": "Starting Emojix engine…",
+  "status.buildError": "Could not start emojix-core. Run bin/emojix-ensure-bin or check cargo.",
+  "category.all": "All",
+  "category.recent": "Recent",
+  "category.smileys": "Smileys",
+  "category.people": "People",
+  "category.animals": "Animals",
+  "category.food": "Food",
+  "category.travel": "Travel",
+  "category.activities": "Activities",
+  "category.objects": "Objects",
+  "category.symbols": "Symbols",
+  "category.flags": "Flags",
+  "hint.actions": "Enter: insert · Ctrl+Enter: copy · Tab: category · Esc: close"
+}
