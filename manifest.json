@@ -1,13 +1,12 @@
 {
   "schemaVersion": 1,
-  "id": "suman.emojix",
+  "id": "io.github.sumanshrestha.emojix",
   "name": "Emojix",
-  "version": "0.1.0",
-  "author": "suman",
-  "description": "Fast, keyboard-first emoji picker for Omarchy powered by Rust",
-  "kinds": [
-    "overlay"
-  ],
+  "version": "1.0.0",
+  "author": "Suman Shrestha",
+  "license": "MIT",
+  "description": "A keyboard-first, system-wide emoji picker for Omarchy.",
+  "kinds": ["overlay"],
   "entryPoints": {
     "overlay": "Emojix.qml"
   }

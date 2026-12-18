@@ -78,6 +78,7 @@ Item {
 
   function open(payloadJson) {
     root.opened = true
+    panel.shownKeyboardFocus = WlrKeyboardFocus.Exclusive
     root.filterText = ""
     root.activeCategory = "recent"
     root.selectedQueue = []
@@ -98,7 +99,7 @@ Item {
   function dismiss() {
     root.opened = false
     if (root.shell && typeof root.shell.hide === "function")
-      root.shell.hide((root.manifest && root.manifest.id) || "suman.emojix")
+      root.shell.hide((root.manifest && root.manifest.id) || "io.github.sumanshrestha.emojix")
   }
 
   function toggle() {
@@ -227,19 +228,22 @@ Item {
     return n
   }
 
-  function enqueueIndex(index) {
+  function insertAndKeepOpen(index) {
     if (index < 0 || index >= root.filteredEmojis.length) return
+    if (insertProcess.running) return
     var item = root.filteredEmojis[index]
     if (!item || !item.e) return
+
     var next = root.selectedQueue.slice()
     next.push(item.e)
     root.selectedQueue = next
     root.recordUsage(item.e)
-    Qt.callLater(function() {
-      if (queueFlickable.contentWidth > queueFlickable.width) {
-        queueFlickable.contentX = queueFlickable.contentWidth - queueFlickable.width
-      }
-    })
+
+    // Yield layer-shell keyboard focus to the underlying app without unmapping
+    // OverlayWindow (zero flicker), then restore Exclusive focus once inserted.
+    panel.shownKeyboardFocus = WlrKeyboardFocus.None
+    insertProcess.command = [root.insertScript, item.e]
+    insertProcess.running = true
   }
 
   function removeQueueAt(idx) {
@@ -253,13 +257,17 @@ Item {
     root.selectedQueue = []
   }
 
-  // ESC is the sole normal action that closes the picker and inserts queued emojis.
+  // ESC is the sole normal action that closes the picker.
   function commitAndClose() {
-    var payload = root.selectedQueue.join("")
     root.selectedQueue = []
     root.dismiss()
-    if (payload.length > 0) {
-      Quickshell.execDetached([root.insertScript, payload])
+  }
+
+  Process {
+    id: insertProcess
+    onExited: {
+      panel.shownKeyboardFocus = WlrKeyboardFocus.Exclusive
+      Qt.callLater(function() { keyCatcher.forceActiveFocus() })
     }
   }
 
@@ -387,7 +395,7 @@ Item {
             }
             event.accepted = true
           } else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
-            if (root.cursorActive) root.enqueueIndex(root.selectedIndex)
+            if (root.cursorActive) root.insertAndKeepOpen(root.selectedIndex)
             else if (root.filteredEmojis.length > 0) root.cursorActive = true
             event.accepted = true
           } else if (event.text && event.text.length === 1 && event.text.charCodeAt(0) >= 32 && event.text.charCodeAt(0) !== 127) {
@@ -625,7 +633,7 @@ Item {
                 onClicked: {
                   root.cursorActive = true
                   root.selectedIndex = index
-                  root.enqueueIndex(index)
+                  root.insertAndKeepOpen(index)
                 }
               }
             }
