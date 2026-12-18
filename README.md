@@ -48,4 +48,3 @@ omarchy plugin validate .
 # Test the search engine CLI
 cargo run --manifest-path core/Cargo.toml -- query fire
 ```
-# emojix
