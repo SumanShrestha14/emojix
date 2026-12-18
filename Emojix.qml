@@ -63,12 +63,15 @@ Item {
   property int queueBarHeight: Style.space(38)
   property int footerHeight: Style.space(22)
   property int contentSpacing: Style.spacing.sm
-  property int cardWidth: Math.min(Style.space(450), panel.width - Style.gapsOut * 2)
-  property int cardHeight: Math.min(Style.space(540), panel.height - Style.gapsOut * 2)
-
   property int cellWidth: Math.max(Style.space(44), Style.font.display + Style.spacing.md)
   property int cellHeight: Math.max(Style.space(44), Style.font.display + Style.spacing.md)
-  property int columns: Math.max(1, Math.floor((cardWidth - contentMargin * 2) / cellWidth))
+  property int columns: 6
+  property int gridHeight: cellHeight * 2
+  property int cardWidth: Math.min(cellWidth * columns + contentMargin * 2 + Style.space(12), panel.width - Style.gapsOut * 2)
+  property int cardHeight: Math.min(
+    headerHeight + categoryBarHeight + sectionBarHeight + gridHeight + queueBarHeight + footerHeight + contentSpacing * 5 + contentMargin * 2 + Style.space(12),
+    panel.height - Style.gapsOut * 2
+  )
 
   Commons.Translations { id: strings; directory: Qt.resolvedUrl("i18n") }
 
@@ -475,7 +478,7 @@ Item {
               required property var modelData
               readonly property bool active: root.activeCategory === modelData.id
 
-              width: Math.max(Style.space(30), Math.floor((categoryBar.width - categoryBar.spacing * (root.categories.length - 1)) / root.categories.length))
+              width: Math.max(Style.space(20), Math.floor((categoryBar.width - categoryBar.spacing * (root.categories.length - 1)) / root.categories.length))
               height: root.categoryBarHeight
               radius: root.cornerRadius
               color: active ? root.selectedBackground : "transparent"
