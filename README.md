@@ -17,24 +17,35 @@ A fast, keyboard-first emoji picker for **Omarchy Linux**, built as a native Oma
 
 ## Installation
 
-1. Install via Omarchy plugin CLI (once published to GitHub):
+1. Install from GitHub with the Omarchy plugin CLI:
    ```bash
-   omarchy plugin add https://github.com/suman/emojix.git --enable
+   omarchy plugin add https://github.com/SumanShrestha14/emojix.git --enable
    ```
-   Or for local development, copy/clone this repo into `~/.config/omarchy/plugins/suman.emojix` and run:
+   For local development, clone this repo into `~/.config/omarchy/plugins/io.github.sumanshrestha.emojix` and run:
    ```bash
-   omarchy plugin enable suman.emojix
+   omarchy plugin enable io.github.sumanshrestha.emojix
    ```
 
 2. Bind `Super + .` in Hyprland:
    ```bash
-   ~/.config/omarchy/plugins/suman.emojix/scripts/install-hypr-binding.sh
+   ~/.config/omarchy/plugins/io.github.sumanshrestha.emojix/scripts/install-hypr-binding.sh
    ```
+   This appends the binding to `~/.config/hypr/bindings.lua` if it is not already present.
 
-3. Build or fetch `emojix-core` (also runs automatically on first open):
-   ```bash
-   ~/.config/omarchy/plugins/suman.emojix/bin/emojix-ensure-bin
-   ```
+## Dependencies
+
+- `wl-clipboard` (`wl-copy`) is required to copy or insert emojis; `wtype` is additionally required to insert them.
+- Rust and Cargo are needed to build `emojix-core` on first use. `curl` and a SHA-256 utility (`sha256sum`, `shasum`, or `openssl`) are used only when a pinned GitHub release version and SHA-256 digest are configured in `bin/emojix-ensure-bin` (optional detached GPG signature verification uses `gpg`).
+
+## Removal
+
+Remove the plugin with:
+
+```bash
+omarchy plugin remove io.github.sumanshrestha.emojix
+```
+
+Then remove the `Emojix emoji picker` binding from `~/.config/hypr/bindings.lua`. To also delete the emoji history, remove `~/.local/state/emojix/recent.tsv`.
 
 ## Development
 

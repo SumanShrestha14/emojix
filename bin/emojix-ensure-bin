@@ -1,38 +1,243 @@
 #!/bin/bash
 set -euo pipefail
+umask 077
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-PLUGIN_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
-BIN_PATH="$PLUGIN_DIR/bin/emojix-core"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
+PLUGIN_DIR="$(cd "$SCRIPT_DIR/.." && pwd -P)"
+BIN_DIR="$PLUGIN_DIR/bin"
+BIN_PATH="$BIN_DIR/emojix-core"
 
-if [[ -x "$BIN_PATH" ]]; then
+# Pinned release metadata. Update version and SHA-256 digests together in a
+# reviewed commit when publishing a new release.
+readonly RELEASE_REPO="SumanShrestha14/emojix"
+readonly RELEASE_VERSION="v1.0.0"
+
+# Trusted SHA-256 digests for the pinned release artifacts (64 lowercase hex chars).
+# Leave empty to disable prebuilt downloads for that target and build from source.
+readonly SHA256_X86_64=""
+readonly SHA256_AARCH64=""
+
+# Optional detached GPG signature verification (<artifact>.asc).
+# Set both values together to enforce signature verification using a trusted keyring.
+readonly RELEASE_GPG_KEYRING=""
+readonly RELEASE_GPG_FINGERPRINT=""
+
+TMP_DIR=""
+cleanup() {
+  if [[ -n "$TMP_DIR" && -d "$TMP_DIR" && ! -L "$TMP_DIR" ]]; then
+    rm -rf -- "$TMP_DIR"
+  fi
+}
+trap cleanup EXIT HUP INT TERM
+
+err() {
+  echo "emojix-ensure-bin: $*" >&2
+}
+
+create_tmp_dir() {
+  cleanup
+  TMP_DIR="$(mktemp -d "$BIN_DIR/.emojix-core.XXXXXX")"
+  chmod 0700 "$TMP_DIR"
+}
+
+is_valid_sha256() {
+  [[ "$1" =~ ^[0-9a-f]{64}$ ]]
+}
+
+compute_sha256() {
+  local file="$1"
+  if command -v sha256sum >/dev/null 2>&1; then
+    sha256sum -- "$file" | awk '{print tolower($1)}'
+  elif command -v shasum >/dev/null 2>&1; then
+    shasum -a 256 -- "$file" | awk '{print tolower($1)}'
+  elif command -v openssl >/dev/null 2>&1; then
+    openssl dgst -sha256 -r -- "$file" | awk '{print tolower($1)}'
+  else
+    return 127
+  fi
+}
+
+is_elf_binary() {
+  local file="$1"
+  local magic=""
+  if command -v od >/dev/null 2>&1; then
+    magic="$(od -An -tx1 -N4 -- "$file" 2>/dev/null | tr -d ' \n')"
+    [[ "$magic" == "7f454c46" ]]
+  else
+    # Fail closed if ELF magic cannot be inspected.
+    return 1
+  fi
+}
+
+verify_signature_if_configured() {
+  local file="$1"
+  local sig_url="$2"
+
+  if [[ -z "$RELEASE_GPG_KEYRING" && -z "$RELEASE_GPG_FINGERPRINT" ]]; then
+    return 0
+  fi
+
+  if [[ -z "$RELEASE_GPG_KEYRING" || -z "$RELEASE_GPG_FINGERPRINT" ]]; then
+    err "incomplete GPG signature configuration; refusing unverified binary"
+    return 1
+  fi
+
+  if [[ ! -f "$RELEASE_GPG_KEYRING" || -L "$RELEASE_GPG_KEYRING" ]]; then
+    err "trusted GPG keyring is missing or is a symlink: $RELEASE_GPG_KEYRING"
+    return 1
+  fi
+
+  if ! command -v gpg >/dev/null 2>&1; then
+    err "gpg is required for configured signature verification but was not found"
+    return 1
+  fi
+
+  local sig_file="$TMP_DIR/emojix-core.asc"
+  local gpg_home="$TMP_DIR/gnupg"
+  mkdir -m 0700 -- "$gpg_home"
+
+  if ! curl -fsSL --proto '=https' --tlsv1.2 --max-redirs 5 \
+       --connect-timeout 5 --max-time 30 -o "$sig_file" -- "$sig_url" 2>/dev/null; then
+    err "failed to download detached signature from $sig_url"
+    return 1
+  fi
+
+  if [[ ! -f "$sig_file" || -L "$sig_file" || ! -s "$sig_file" ]]; then
+    err "downloaded signature file is invalid or empty"
+    return 1
+  fi
+
+  if ! gpg --homedir "$gpg_home" --batch --quiet --import -- "$RELEASE_GPG_KEYRING" 2>/dev/null; then
+    err "failed to import trusted GPG keyring"
+    return 1
+  fi
+
+  local status_file="$TMP_DIR/gpg.status"
+  if ! gpg --homedir "$gpg_home" --batch --status-file "$status_file" \
+       --verify -- "$sig_file" "$file" >/dev/null 2>&1; then
+    err "GPG signature verification failed"
+    return 1
+  fi
+
+  local expected_fpr
+  expected_fpr="$(printf '%s' "$RELEASE_GPG_FINGERPRINT" | tr '[:lower:]' '[:upper:]' | tr -d ' ')"
+  if ! grep -Eq "^\[GNUPG:\] VALIDSIG ${expected_fpr}( |$)" "$status_file"; then
+    err "GPG signature did not match pinned fingerprint"
+    return 1
+  fi
+
+  return 0
+}
+
+atomic_install() {
+  local src="$1"
+  local dest="$2"
+
+  if [[ ! -f "$src" || -L "$src" || ! -s "$src" ]]; then
+    err "refusing to install missing, empty, or non-regular file: $src"
+    return 1
+  fi
+
+  if [[ -L "$dest" ]]; then
+    err "refusing to follow or overwrite symlink: $dest"
+    return 1
+  fi
+
+  if [[ -e "$dest" && ! -f "$dest" ]]; then
+    err "refusing to overwrite non-regular file: $dest"
+    return 1
+  fi
+
+  chmod 0755 -- "$src"
+  mv -fT -- "$src" "$dest"
+}
+
+# Validate bin directory and target path before doing any work.
+if [[ -L "$BIN_DIR" || ! -d "$BIN_DIR" ]]; then
+  err "refusing to use missing, non-directory, or symlink bin path: $BIN_DIR"
+  exit 1
+fi
+
+if [[ -L "$BIN_PATH" ]]; then
+  err "refusing to follow or overwrite symlink: $BIN_PATH"
+  exit 1
+fi
+
+if [[ -e "$BIN_PATH" && ! -f "$BIN_PATH" ]]; then
+  err "refusing to overwrite non-regular file: $BIN_PATH"
+  exit 1
+fi
+
+if [[ -f "$BIN_PATH" && -x "$BIN_PATH" ]]; then
   exit 0
 fi
 
 ARCH="$(uname -m)"
+TARGET=""
+EXPECTED_SHA256=""
 case "$ARCH" in
-  x86_64)  TARGET="x86_64-unknown-linux-gnu" ;;
-  aarch64) TARGET="aarch64-unknown-linux-gnu" ;;
-  *)       TARGET="" ;;
+  x86_64)
+    TARGET="x86_64-unknown-linux-gnu"
+    EXPECTED_SHA256="$SHA256_X86_64"
+    ;;
+  aarch64)
+    TARGET="aarch64-unknown-linux-gnu"
+    EXPECTED_SHA256="$SHA256_AARCH64"
+    ;;
 esac
 
-REPO="${EMOJIX_GITHUB_REPO:-suman/emojix}"
-RELEASE_URL="https://github.com/${REPO}/releases/latest/download/emojix-core-${TARGET}"
+# 1. Try pinned, verified prebuilt GitHub Release binary first
+if [[ -n "$TARGET" ]]; then
+  if [[ -z "$EXPECTED_SHA256" ]]; then
+    err "no pinned SHA-256 digest configured for ${TARGET} (${RELEASE_VERSION}); skipping prebuilt download"
+  elif ! is_valid_sha256 "$EXPECTED_SHA256"; then
+    err "configured SHA-256 digest for ${TARGET} is invalid; failing securely"
+    exit 1
+  elif ! command -v curl >/dev/null 2>&1; then
+    err "curl not found; cannot download prebuilt binary"
+  else
+    RELEASE_URL="https://github.com/${RELEASE_REPO}/releases/download/${RELEASE_VERSION}/emojix-core-${TARGET}"
+    SIG_URL="${RELEASE_URL}.asc"
+    create_tmp_dir
+    TMP_BIN="$TMP_DIR/emojix-core"
 
-# 1. Try prebuilt GitHub Release binary first
-if [[ -n "$TARGET" ]] && command -v curl >/dev/null 2>&1; then
-  TMP_BIN="${BIN_PATH}.tmp.$$"
-  if curl -fsSL --connect-timeout 5 --max-time 30 "$RELEASE_URL" -o "$TMP_BIN" 2>/dev/null; then
-    chmod +x "$TMP_BIN"
-    if "$TMP_BIN" ping >/dev/null 2>&1 || "$TMP_BIN" query --limit 1 fire >/dev/null 2>&1; then
-      mv "$TMP_BIN" "$BIN_PATH"
+    if curl -fsSL --proto '=https' --tlsv1.2 --max-redirs 5 \
+         --connect-timeout 5 --max-time 30 -o "$TMP_BIN" -- "$RELEASE_URL" 2>/dev/null; then
+      if [[ ! -f "$TMP_BIN" || -L "$TMP_BIN" || ! -s "$TMP_BIN" ]]; then
+        err "downloaded artifact is empty, missing, or not a regular file"
+        exit 1
+      fi
+
+      if ! is_elf_binary "$TMP_BIN"; then
+        err "downloaded artifact is not a valid ELF executable"
+        exit 1
+      fi
+
+      ACTUAL_SHA256="$(compute_sha256 "$TMP_BIN")" || {
+        err "no SHA-256 verification utility found (sha256sum, shasum, or openssl)"
+        exit 1
+      }
+
+      if ! is_valid_sha256 "$ACTUAL_SHA256" || [[ "$ACTUAL_SHA256" != "$EXPECTED_SHA256" ]]; then
+        err "SHA-256 verification failed for ${TARGET} (${RELEASE_VERSION})"
+        exit 1
+      fi
+
+      if ! verify_signature_if_configured "$TMP_BIN" "$SIG_URL"; then
+        exit 1
+      fi
+
+      atomic_install "$TMP_BIN" "$BIN_PATH"
       exit 0
+    else
+      err "failed to download pinned release ${RELEASE_VERSION} for ${TARGET}"
+      cleanup
+      TMP_DIR=""
     fi
   fi
-  rm -f "$TMP_BIN"
 fi
 
-# 2. Fallback: build locally with cargo
+# 2. Fallback: build locally with cargo from the reviewed source tree
 CARGO_BIN=""
 if command -v cargo >/dev/null 2>&1; then
   CARGO_BIN="$(command -v cargo)"
@@ -40,12 +245,20 @@ elif [[ -x "$HOME/.cargo/bin/cargo" ]]; then
   CARGO_BIN="$HOME/.cargo/bin/cargo"
 fi
 
-if [[ -n "$CARGO_BIN" && -f "$PLUGIN_DIR/core/Cargo.toml" ]]; then
+if [[ -n "$CARGO_BIN" && -f "$PLUGIN_DIR/core/Cargo.toml" && ! -L "$PLUGIN_DIR/core/Cargo.toml" ]]; then
   "$CARGO_BIN" build --release --manifest-path "$PLUGIN_DIR/core/Cargo.toml"
-  cp "$PLUGIN_DIR/core/target/release/emojix-core" "$BIN_PATH"
-  chmod +x "$BIN_PATH"
+  BUILT_BIN="$PLUGIN_DIR/core/target/release/emojix-core"
+  if [[ ! -f "$BUILT_BIN" || -L "$BUILT_BIN" || ! -s "$BUILT_BIN" ]]; then
+    err "built binary is missing, empty, or not a regular file: $BUILT_BIN"
+    exit 1
+  fi
+
+  create_tmp_dir
+  TMP_BIN="$TMP_DIR/emojix-core"
+  cp -- "$BUILT_BIN" "$TMP_BIN"
+  atomic_install "$TMP_BIN" "$BIN_PATH"
   exit 0
 fi
 
-echo "emojix-ensure-bin: could not download prebuilt binary or find cargo to build locally" >&2
+err "could not obtain a verified prebuilt binary or find cargo to build locally"
 exit 1
